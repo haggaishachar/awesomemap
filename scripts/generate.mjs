@@ -17,6 +17,7 @@ import {
   renderRisingArchiveWeekPage,
   tagSlug,
   categorySlug,
+  isTagPageIndexed,
 } from "./render-page.mjs";
 import { buildCompareRecord, buildCompareIndex } from "./compare-index.mjs";
 import { explainSignal } from "./signal.mjs";
@@ -28,6 +29,7 @@ import { computeSpiking, SPIKING_WINDOW_DAYS } from "./spiking.mjs";
 import { TIERS, DEFAULT_TIER, composeTeaser } from "./tiers.mjs";
 import { computeGroupGrowth, rankGroups } from "./group-growth.mjs";
 import { buildTagGroups, computeTopTags, computeRisingTags } from "./tag-growth.mjs";
+import { computeSimilarProjects } from "./similar-projects.mjs";
 import { pickThisWeeksSignals } from "./this-weeks-signals.mjs";
 import { buildSitemap, buildRobots } from "./seo.mjs";
 import { pickBadgeClaim, renderBadgeSvg, computeCategoryRanks, bestArchivedRanks, buildShieldsEndpoint } from "./badge.mjs";
@@ -536,7 +538,8 @@ for (const { tag, projects } of globalTagGroups) {
       windowDays: MOMENTUM_WINDOW_DAYS,
     })
   );
-  tagPagePaths.push(`/tags/${slug}/`);
+  // A sitemap must not list a page that asks not to be indexed.
+  if (isTagPageIndexed(sortedProjects.length)) tagPagePaths.push(`/tags/${slug}/`);
 }
 
 // Pass 4: render one canonical page per project — see the project-pages
@@ -571,6 +574,7 @@ function risingRankFor(project) {
   return null;
 }
 
+const similarById = computeSimilarProjects(allProjectsWithDomain);
 const compareRecords = [];
 for (const project of allProjectsWithDomain) {
   const idParts = project.id.split("/");
@@ -601,6 +605,7 @@ for (const project of allProjectsWithDomain) {
       signal,
       historySeries,
       eventsSeries,
+      similar: similarById.get(project.id),
       defaultOgImage: DEFAULT_OG_IMAGE,
       siteUrl: SITE_URL,
       basePath: BASE_PATH,

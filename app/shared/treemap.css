@@ -2330,3 +2330,71 @@ a.momentum-row-name:hover {
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* Plain links to project pages: the full list under a domain or category
+   map, and a project page's "Similar projects". */
+.all-projects {
+  box-sizing: border-box;
+  max-width: 1000px;
+  margin: 40px auto 48px;
+  padding: 0 24px;
+}
+
+.project-list-heading {
+  font-size: 14px;
+  margin: 20px 0 6px;
+}
+
+.project-list-heading a,
+.project-list a {
+  color: var(--color-accent);
+  text-decoration: none;
+}
+
+.project-list-heading a:hover,
+.project-list a:hover {
+  text-decoration: underline;
+}
+
+.project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  gap: 4px 20px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.project-list-described {
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 14px 24px;
+}
+
+.project-list li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-list-stars {
+  margin-left: 6px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.project-list-desc {
+  display: block;
+  color: var(--color-text-muted);
+}
+
+.project-similar {
+  margin-top: 28px;
+}
+
+@media (max-width: 640px) {
+  .project-list:not(.project-list-described) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

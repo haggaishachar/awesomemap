@@ -292,7 +292,7 @@ function renderMapActionsBootstrap(basePath) {
 // landscape frame.
 const DEFAULT_OG_IMAGE_DIMENSIONS = ['<meta property="og:image:width" content="1200" />', '<meta property="og:image:height" content="630" />'].join("\n  ");
 
-function renderShell({ title, ogTitle, ogDescription, ogImage, ogImageDimensions = DEFAULT_OG_IMAGE_DIMENSIONS, twitterCard = "summary_large_image", ogUrl, base, body }) {
+function renderShell({ title, ogTitle, ogDescription, ogImage, ogImageDimensions = DEFAULT_OG_IMAGE_DIMENSIONS, twitterCard = "summary_large_image", ogUrl, base, body, noindex = false }) {
   return TEMPLATE.replace(/{{TITLE}}/g, () => escapeHtml(title))
     .replace(/{{OG_TITLE}}/g, () => escapeHtml(ogTitle))
     .replace(/{{OG_DESCRIPTION}}/g, () => escapeHtml(ogDescription))
@@ -300,6 +300,7 @@ function renderShell({ title, ogTitle, ogDescription, ogImage, ogImageDimensions
     .replace("{{OG_IMAGE_DIMENSIONS}}", () => ogImageDimensions)
     .replace(/{{TWITTER_CARD}}/g, () => escapeHtml(twitterCard))
     .replace(/{{OG_URL}}/g, () => escapeHtml(ogUrl))
+    .replace("{{ROBOTS}}", () => (noindex ? '<meta name="robots" content="noindex, follow" />' : ""))
     .replace(/{{BASE}}/g, () => base)
     .replace("{{BODY}}", () => body);
 }
@@ -324,6 +325,60 @@ function renderCategoryFollowToggle(domain, category) {
       data-follow-domain-slug="${escapeHtml(domain.slug)}"${baseline}
       aria-pressed="false"
     >+ Follow</button>`;
+}
+
+/** Links to project pages, one `<li>` each: name, star count and, with `showDesc`, the description. */
+function renderProjectLinks(projects, { basePath, showDesc = false }) {
+  const items = projects
+    .map((project) => {
+      const stars = typeof project.weight === "number" ? `<span class="project-list-stars">★ ${formatStars(project.weight)}</span>` : "";
+      const desc = showDesc && project.desc ? `<span class="project-list-desc">${escapeHtml(project.desc)}</span>` : "";
+      return `<li><a href="${basePath}/projects/${escapeHtml(project.id)}/">${escapeHtml(project.name ?? project.id)}</a>${stars}${desc}</li>`;
+    })
+    .join("");
+  return `<ul class="project-list${showDesc ? " project-list-described" : ""}">${items}</ul>`;
+}
+
+/**
+ * Every project on a domain or category page, as plain links to its own
+ * page. The map draws the same projects, but in the browser and with the
+ * smaller ones folded into "Others", so without this list neither a crawler
+ * nor a visitor without JavaScript could reach most project pages.
+ *
+ * A domain page groups projects by category, each heading linking to that
+ * category's page; a category page is one flat list, with room for
+ * descriptions. Most stars first throughout, categories by project count.
+ */
+function renderAllProjects(domain, projects, { category, basePath }) {
+  if (projects.length === 0) return "";
+  const sorted = [...projects].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || a.id.localeCompare(b.id));
+
+  let lists;
+  if (category) {
+    lists = renderProjectLinks(sorted, { basePath, showDesc: true });
+  } else {
+    const byCategory = new Map();
+    for (const project of sorted) {
+      const key = project.path?.[0];
+      if (!byCategory.has(key)) byCategory.set(key, []);
+      byCategory.get(key).push(project);
+    }
+    lists = [...byCategory]
+      .sort(([, a], [, b]) => b.length - a.length)
+      .map(([key, members]) => {
+        // Uncategorized projects have no category page to link to.
+        const heading = key === undefined ? "Other" : `<a href="${basePath}/${domain.slug}/${categorySlug(key)}/">${escapeHtml(key)}</a>`;
+        return `<h3 class="project-list-heading">${heading}</h3>${renderProjectLinks(members, { basePath })}`;
+      })
+      .join("");
+  }
+
+  const scope = category ? category.key : (domain.shortName ?? domain.name);
+  return `
+    <section class="all-projects">
+      <h2 class="rising-section-heading">All ${formatStars(projects.length)} ${escapeHtml(scope)} projects</h2>
+      ${lists}
+    </section>`;
 }
 
 /**
@@ -504,6 +559,7 @@ export function renderDomainPage(
       ${tagSection}
       ${teaserSection}
     </div>
+    ${embed ? "" : renderAllProjects(domain, pageProjects, { category, basePath })}
     ${footer}
   `;
   const pageTitle = category ? `${category.key} — ${domain.shortName ?? domain.name}` : domain.name;
@@ -1543,6 +1599,19 @@ function renderTagProjectRow(project, rank) {
 }
 
 /**
+ * A tag page with fewer projects than this is kept out of search engines:
+ * `noindex` here, and left out of the sitemap by generate.mjs. Two or three
+ * links make a thin page, and more than half of all tags are that small.
+ * The page still exists, and crawlers still follow its links.
+ */
+export const MIN_PROJECTS_FOR_INDEXED_TAG = 4;
+
+/** Whether a tag carried by `projectCount` projects gets a page search engines should index. */
+export function isTagPageIndexed(projectCount) {
+  return projectCount >= MIN_PROJECTS_FOR_INDEXED_TAG;
+}
+
+/**
  * Renders one tag's page: header stats (project count, combined stars,
  * default-window growth) then every carrying project, in the order the
  * caller passes them (sorted by stars descending — `generate.mjs`'s job,
@@ -1586,6 +1655,7 @@ export function renderTagPage(tag, projects, growth, { defaultOgImage, siteUrl =
     ogUrl,
     base: basePath,
     body,
+    noindex: !isTagPageIndexed(projects.length),
   });
 }
 
@@ -1842,6 +1912,26 @@ function renderProjectLogo(project) {
       <span class="project-logo-fallback" aria-hidden="true" hidden>${letter}</span>`;
 }
 
+/** Links to the project's nearest neighbors (see similar-projects.mjs), or nothing when it has none. */
+function renderSimilarProjects(similar, basePath) {
+  if (similar.length === 0) return "";
+  return `
+    <section class="project-similar">
+      <h2 class="project-events-heading">Similar projects</h2>
+      ${renderProjectLinks(similar, { basePath, showDesc: true })}
+    </section>`;
+}
+
+/**
+ * A project page's `<title>`. Names what the page offers beyond the repo
+ * itself, since a bare "name — awesomemap" gives someone scanning search
+ * results no reason to pick it over GitHub. Only claims what is on the page.
+ */
+function projectPageTitle(project, { hasChart, hasSimilar }) {
+  const offers = [hasChart ? "GitHub star history" : "GitHub stars", hasSimilar ? "similar projects" : ""].filter(Boolean);
+  return `${project.name ?? project.id}: ${offers.join(" & ")} — awesomemap`;
+}
+
 /**
  * Renders one project's canonical page — the shareable, indexable home for
  * a project that today only exists as ephemeral detail-panel state inside
@@ -1851,11 +1941,11 @@ function renderProjectLogo(project) {
  * project's canonical domain (see generate.mjs's last-write-wins dedup).
  * `signal` is an `explainSignal` result (scripts/signal.mjs), already
  * computed by the caller. `historySeries` is `starHistoryFor`'s output for
- * this project.
+ * this project. `similar` is its `computeSimilarProjects` entry.
  */
 export function renderProjectPage(
   project,
-  { domain, signal = {}, historySeries = [], eventsSeries = [], defaultOgImage, siteUrl = "", basePath = "" }
+  { domain, signal = {}, historySeries = [], eventsSeries = [], similar = [], defaultOgImage, siteUrl = "", basePath = "" }
 ) {
   const ogUrl = `${siteUrl}${basePath}/projects/${project.id}/`;
   const jsonLd = renderJsonLd(
@@ -1901,6 +1991,8 @@ export function renderProjectPage(
     )
     .join("");
 
+  const starChart = renderProjectStarChart(historySeries, eventsSeries);
+
   const body = `
     ${renderSiteHeader(basePath)}
     ${renderCompareCartBootstrap(basePath)}
@@ -1918,7 +2010,7 @@ export function renderProjectPage(
     </header>
     <div class="project-body">
       <div class="project-momentum-grid">${momentumChips}</div>
-      ${renderProjectStarChart(historySeries, eventsSeries)}
+      ${starChart}
       <div class="project-repo-stats">${repoStatChips}</div>
       ${renderProjectGrowthExplanation(project)}
       ${renderProjectEventsTimeline(eventsSeries)}
@@ -1940,6 +2032,7 @@ export function renderProjectPage(
       </div>
       ${renderProjectBadgePanel(project, { ogUrl, siteUrl, basePath })}
       ${renderProjectTagChips(project.tags, basePath)}
+      ${renderSimilarProjects(similar, basePath)}
     </div>
     ${renderSiteFooter(basePath)}
   `;
@@ -1951,7 +2044,7 @@ export function renderProjectPage(
   // width/height hint is asserted (renderShell's default omits it) and the
   // card type drops to "summary" (small, not assumed-landscape).
   return renderShell({
-    title: `${project.name ?? project.id} — awesomemap`,
+    title: projectPageTitle(project, { hasChart: starChart !== "", hasSimilar: similar.length > 0 }),
     ogTitle: project.name ?? project.id,
     ogDescription: project.desc ?? "",
     ogImage: project.image ?? defaultOgImage,

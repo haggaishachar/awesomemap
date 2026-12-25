@@ -97,10 +97,22 @@ export async function loadAllDomains({ fetchImpl } = {}) {
   return [...domains].sort((a, b) => a.slug.localeCompare(b.slug));
 }
 
-/** Loads every project entity (full — including tags/history/events) into a Map keyed by id, with wrong-project blog events dropped (`withTrustedEvents`). */
+/**
+ * Sets a project's `weight` (the star count shown in headers, search, cards
+ * and tile sizes) to the newest star count in its own history, so no page
+ * can contradict its star chart. The daily snapshot normally keeps the two
+ * equal; this covers projects whose snapshot failed. Unchanged when there
+ * is no positive count to use.
+ */
+export function withLatestStars(project) {
+  const latest = (project.history ?? []).reduce((a, b) => (a && a.date > b.date ? a : b), null);
+  return latest?.stars > 0 ? { ...project, weight: latest.stars } : project;
+}
+
+/** Loads every project entity (full — including tags/history/events) into a Map keyed by id, with wrong-project blog events dropped (`withTrustedEvents`) and `weight` matched to the star history (`withLatestStars`). */
 export async function loadAllProjectEntities({ fetchImpl } = {}) {
   const projects = (await apiFetch("/projects", { fetchImpl })) ?? [];
-  return new Map(projects.map((entity) => [entity.id, withTrustedEvents(entity)]));
+  return new Map(projects.map((entity) => [entity.id, withLatestStars(withTrustedEvents(entity))]));
 }
 
 /**

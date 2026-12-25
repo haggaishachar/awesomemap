@@ -562,9 +562,9 @@ export function renderDomainPage(
     ${embed ? "" : renderAllProjects(domain, pageProjects, { category, basePath })}
     ${footer}
   `;
-  const pageTitle = category ? `${category.key} — ${domain.shortName ?? domain.name}` : domain.name;
+  const pageTitle = category ? categoryPageTitle(category.key) : domain.name;
   const pageDescription = category
-    ? `${category.key} projects in ${domain.shortName ?? domain.name} on awesomemap.`
+    ? categoryPageDescription(category.key, domain.shortName ?? domain.name, pageProjects)
     : domain.description ?? "";
   return renderShell({
     title: pageTitle,
@@ -575,6 +575,32 @@ export function renderDomainPage(
     base: basePath,
     body,
   });
+}
+
+/**
+ * A category page's `<title>`. Phrased the way people search ("best
+ * open-source X projects") rather than as a bare breadcrumb like
+ * "LLM Infrastructure — AI", which names neither open source nor the site.
+ */
+export function categoryPageTitle(categoryKey) {
+  return `Best open-source ${categoryKey} projects — awesomemap`;
+}
+
+/**
+ * A category page's meta description: how many projects it covers, how
+ * they're ranked, and its three biggest names, so each category's search
+ * snippet is specific to it rather than one shared template sentence.
+ * `projects` is the page's own project list, in any order.
+ */
+export function categoryPageDescription(categoryKey, domainShort, projects) {
+  const count = projects.length;
+  const top = [...projects]
+    .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
+    .slice(0, 3)
+    .map((project) => project.name ?? project.id);
+  const projectWord = count === 1 ? "project" : "projects";
+  const lead = `${count} open-source ${categoryKey} ${projectWord} in ${domainShort}, ranked by GitHub stars and star growth.`;
+  return top.length > 0 ? `${lead} Including ${top.join(", ")}.` : lead;
 }
 
 /** Formats a star delta with a sign and thousands separators, e.g. `+12,400`. */
@@ -771,6 +797,11 @@ function renderFollowingWidget(basePath) {
 // X, Slack) carry the same momentum pitch a visitor sees on arrival.
 const LANDING_DESCRIPTION = "What's taking off in open source — spotted by growth, not just stars.";
 
+// The landing page's <title>/og:title. The bare brand gave search engines no
+// hint of what the page is about, so it leads with the phrase people search
+// for while keeping the brand first for recognition.
+export const LANDING_TITLE = "awesomemap: the fastest-growing open-source projects";
+
 export function renderLandingPage(
   domains,
   {
@@ -844,8 +875,8 @@ export function renderLandingPage(
     ${renderSiteFooter(basePath)}
   `;
   return renderShell({
-    title: "awesomemap",
-    ogTitle: "awesomemap",
+    title: LANDING_TITLE,
+    ogTitle: LANDING_TITLE,
     ogDescription: LANDING_DESCRIPTION,
     ogImage: defaultOgImage,
     ogUrl: `${siteUrl}${basePath}/`,
@@ -1606,6 +1637,11 @@ function renderTagProjectRow(project, rank) {
  */
 export const MIN_PROJECTS_FOR_INDEXED_TAG = 4;
 
+/** A tag page's `<title>`: names open source and the growth ranking, which a bare "tag — awesomemap" didn't. */
+export function tagPageTitle(tag) {
+  return `Top open-source ${tag} projects by GitHub star growth — awesomemap`;
+}
+
 /** Whether a tag carried by `projectCount` projects gets a page search engines should index. */
 export function isTagPageIndexed(projectCount) {
   return projectCount >= MIN_PROJECTS_FOR_INDEXED_TAG;
@@ -1648,9 +1684,9 @@ export function renderTagPage(tag, projects, growth, { defaultOgImage, siteUrl =
   `;
 
   return renderShell({
-    title: `${tag} — awesomemap`,
-    ogTitle: `${tag} — awesomemap`,
-    ogDescription: `${projects.length} open-source ${projectWord} tagged ${tag} on awesomemap.`,
+    title: tagPageTitle(tag),
+    ogTitle: tagPageTitle(tag),
+    ogDescription: `${projects.length} open-source ${projectWord} tagged ${tag}, ranked by GitHub stars, with ${windowDays}-day star growth.`,
     ogImage: defaultOgImage,
     ogUrl,
     base: basePath,
@@ -1913,13 +1949,33 @@ function renderProjectLogo(project) {
 }
 
 /** Links to the project's nearest neighbors (see similar-projects.mjs), or nothing when it has none. */
-function renderSimilarProjects(similar, basePath) {
+function renderSimilarProjects(similar, basePath, projectName) {
   if (similar.length === 0) return "";
   return `
     <section class="project-similar">
-      <h2 class="project-events-heading">Similar projects</h2>
+      <h2 class="project-events-heading">${escapeHtml(projectName)} alternatives</h2>
       ${renderProjectLinks(similar, { basePath, showDesc: true })}
     </section>`;
+}
+
+/**
+ * A project page's meta description. Leads with numbers only this page has
+ * (stars, this week's gain), so the snippet isn't a copy of the GitHub
+ * description that GitHub's own result already shows. The repo's own
+ * description follows, cut to keep the whole line near the ~160 characters
+ * search results show.
+ */
+export function projectPageDescription(project, { hasChart = false, similarCount = 0, windowDays = RISING_WINDOWS_DAYS[0] } = {}) {
+  const name = project.name ?? project.id;
+  const growth = projectGrowthStat(project, windowDays);
+  const weekly = growth.hasEnoughHistory && typeof growth.starDelta === "number" ? ` (${formatSignedStars(growth.starDelta)} in ${windowDays} days)` : "";
+  const facts = `${name} has ${formatStars(project.weight ?? 0)} GitHub stars${weekly}.`;
+  const offers = [hasChart ? "star history" : "", similarCount > 0 ? `${similarCount} ${similarCount === 1 ? "alternative" : "alternatives"}` : ""].filter(Boolean);
+  const offerLine = offers.length > 0 ? ` See its ${offers.join(" and ")}.` : "";
+  const desc = (project.desc ?? "").trim();
+  const room = 160 - facts.length - offerLine.length - 1;
+  const shortDesc = desc.length <= room ? desc : room > 20 ? `${desc.slice(0, room - 1).trimEnd()}…` : "";
+  return [facts + offerLine, shortDesc].filter(Boolean).join(" ");
 }
 
 /**
@@ -1928,7 +1984,9 @@ function renderSimilarProjects(similar, basePath) {
  * results no reason to pick it over GitHub. Only claims what is on the page.
  */
 function projectPageTitle(project, { hasChart, hasSimilar }) {
-  const offers = [hasChart ? "GitHub star history" : "GitHub stars", hasSimilar ? "similar projects" : ""].filter(Boolean);
+  // "alternatives" rather than "similar projects": "<name> alternatives" is
+  // how people actually search for the list this section holds.
+  const offers = [hasChart ? "GitHub star history" : "GitHub stars", hasSimilar ? "alternatives" : ""].filter(Boolean);
   return `${project.name ?? project.id}: ${offers.join(" & ")} — awesomemap`;
 }
 
@@ -2032,7 +2090,7 @@ export function renderProjectPage(
       </div>
       ${renderProjectBadgePanel(project, { ogUrl, siteUrl, basePath })}
       ${renderProjectTagChips(project.tags, basePath)}
-      ${renderSimilarProjects(similar, basePath)}
+      ${renderSimilarProjects(similar, basePath, project.name ?? project.id)}
     </div>
     ${renderSiteFooter(basePath)}
   `;
@@ -2046,7 +2104,7 @@ export function renderProjectPage(
   return renderShell({
     title: projectPageTitle(project, { hasChart: starChart !== "", hasSimilar: similar.length > 0 }),
     ogTitle: project.name ?? project.id,
-    ogDescription: project.desc ?? "",
+    ogDescription: projectPageDescription(project, { hasChart: starChart !== "", similarCount: similar.length }),
     ogImage: project.image ?? defaultOgImage,
     ogImageDimensions: project.image ? "" : undefined,
     twitterCard: project.image ? "summary" : undefined,

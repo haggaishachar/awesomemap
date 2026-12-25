@@ -17,6 +17,9 @@ import {
   tagSlug,
   categorySlug,
   isTagPageIndexed,
+  LANDING_TITLE,
+  categoryPageDescription,
+  projectPageDescription,
 } from "../scripts/render-page.mjs";
 import { buildEmbedSnippet } from "../app/shared/embed-snippet.js";
 
@@ -1767,7 +1770,7 @@ test("renderDomainPage given a category titles/links the page for that category,
     initialIdPath: ["Workflow Automation"],
     category,
   });
-  assert.match(html, /<title>Workflow Automation — Automation<\/title>/);
+  assert.match(html, /<title>Best open-source Workflow Automation projects — awesomemap<\/title>/);
   assert.match(html, /<link rel="canonical" href="https:\/\/example\.com\/automation\/Workflow%20Automation\/"/);
   assert.match(html, /data-follow-type="category"/);
   assert.match(html, /data-follow-id="Workflow Automation"/);
@@ -1935,10 +1938,10 @@ test("renderDomainPage omits the project list from embeds and empty domains", ()
 test("renderProjectPage links its similar projects, and omits the section when there are none", () => {
   const options = { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og.png", basePath: "/techmap" };
   const html = renderProjectPage(PROJECT, { ...options, similar: [{ id: "vllm-project/vllm", name: "vLLM", desc: "Fast & easy serving", weight: 60000 }] });
-  assert.match(html, /<h2[^>]*>Similar projects<\/h2>/);
+  assert.match(html, /<h2[^>]*>llama\.cpp alternatives<\/h2>/);
   assert.match(html, /<a href="\/techmap\/projects\/vllm-project\/vllm\/">vLLM<\/a>/);
   assert.match(html, /Fast &amp; easy serving/);
-  assert.doesNotMatch(renderProjectPage(PROJECT, options), /Similar projects/);
+  assert.doesNotMatch(renderProjectPage(PROJECT, options), /alternatives<\/h2>/);
 });
 
 test("renderProjectPage's title only promises what the page has", () => {
@@ -1948,7 +1951,7 @@ test("renderProjectPage's title only promises what the page has", () => {
     { date: "2026-08-08", stars: 200 },
   ];
   const full = renderProjectPage(PROJECT, { ...options, historySeries, similar: [{ id: "a/b" }] });
-  assert.match(full, /<title>llama\.cpp: GitHub star history &amp; similar projects — awesomemap<\/title>/);
+  assert.match(full, /<title>llama\.cpp: GitHub star history &amp; alternatives — awesomemap<\/title>/);
   assert.match(renderProjectPage(PROJECT, options), /<title>llama\.cpp: GitHub stars — awesomemap<\/title>/);
 });
 
@@ -1960,4 +1963,67 @@ test("renderTagPage asks search engines to skip tags with fewer than 4 projects,
   assert.doesNotMatch(render(4), /\{\{ROBOTS\}\}/);
   assert.equal(isTagPageIndexed(3), false);
   assert.equal(isTagPageIndexed(4), true);
+});
+
+test("the landing page's title names what the site is, not just the brand", () => {
+  const html = renderLandingPage([], { defaultOgImage: "/og-default.png" });
+  assert.equal(LANDING_TITLE, "awesomemap: the fastest-growing open-source projects");
+  assert.match(html, /<title>awesomemap: the fastest-growing open-source projects<\/title>/);
+  assert.match(html, /<meta property="og:title" content="awesomemap: the fastest-growing open-source projects" \/>/);
+});
+
+test("categoryPageDescription counts the category's projects and names its three biggest", () => {
+  const projects = [
+    { id: "a/small", name: "Small", weight: 10 },
+    { id: "a/big", name: "Big", weight: 1000 },
+    { id: "a/mid", name: "Mid", weight: 100 },
+    { id: "a/tiny", name: "Tiny", weight: 1 },
+  ];
+  assert.equal(
+    categoryPageDescription("LLM Infrastructure", "AI", projects),
+    "4 open-source LLM Infrastructure projects in AI, ranked by GitHub stars and star growth. Including Big, Mid, Small."
+  );
+  assert.equal(categoryPageDescription("Empty", "AI", []), "0 open-source Empty projects in AI, ranked by GitHub stars and star growth.");
+});
+
+test("a category page's meta description is built from its own projects", () => {
+  const domain = {
+    slug: "automation",
+    name: "Automation",
+    shortName: "Automation",
+    projects: [
+      { id: "n8n-io/n8n", name: "n8n", weight: 900, path: ["Workflow Automation"] },
+      { id: "other/x", name: "Elsewhere", weight: 5000, path: ["Scraping"] },
+    ],
+  };
+  const html = renderDomainPage(domain, { id: "automation", name: "Automation", children: [] }, {
+    defaultOgImage: "/og.png",
+    category: { key: "Workflow Automation", growth: { hasEnoughHistory: false } },
+  });
+  assert.match(html, /<meta name="description" content="1 open-source Workflow Automation project in Automation, ranked by GitHub stars and star growth\. Including n8n\." \/>/);
+});
+
+test("a tag page's title and description name open source and the growth ranking", () => {
+  const html = renderTagPage("rust", [{ id: "a/b", name: "B", weight: 1 }], { hasEnoughHistory: false, oldestDate: null }, { defaultOgImage: "/og.png", windowDays: 7 });
+  assert.match(html, /<title>Top open-source rust projects by GitHub star growth — awesomemap<\/title>/);
+  assert.match(html, /<meta name="description" content="1 open-source project tagged rust, ranked by GitHub stars, with 7-day star growth\." \/>/);
+});
+
+test("projectPageDescription leads with the page's own numbers, then the repo description, within 160 characters", () => {
+  const description = projectPageDescription(PROJECT, { hasChart: true, similarCount: 6 });
+  assert.equal(
+    description,
+    "llama.cpp has 125,701 GitHub stars (+500 in 7 days). See its star history and 6 alternatives. Inference of LLaMA and other large language models in pure C/C++"
+  );
+  assert.ok(description.length <= 160);
+
+  const untracked = { ...PROJECT, hasEnoughHistory: { rising7: false }, desc: "x".repeat(300) };
+  const cut = projectPageDescription(untracked, { similarCount: 1 });
+  assert.match(cut, /^llama\.cpp has 125,701 GitHub stars\. See its 1 alternative\. x+…$/);
+  assert.ok(cut.length <= 160);
+});
+
+test("a project page's meta description is no longer a copy of the GitHub description", () => {
+  const html = renderProjectPage(PROJECT, { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og.png" });
+  assert.match(html, /<meta name="description" content="llama\.cpp has 125,701 GitHub stars \(\+500 in 7 days\)\. Inference of LLaMA/);
 });

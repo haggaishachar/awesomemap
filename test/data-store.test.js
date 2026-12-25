@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadAllDomains, loadAllProjectEntities, joinDomainProjects, loadLeaderboardSnapshots, loadLeaderboardSnapshot, SCHEMA_VERSION, rebaseProjectDates } from "../scripts/data-store.mjs";
+import { loadAllDomains, loadAllProjectEntities, joinDomainProjects, loadLeaderboardSnapshots, loadLeaderboardSnapshot, SCHEMA_VERSION, rebaseProjectDates, withLatestStars } from "../scripts/data-store.mjs";
 
 process.env.AWESOMEMAP_DATA_API_URL = "http://example.test";
 
@@ -43,6 +43,18 @@ test("loadAllProjectEntities drops blog events that don't name the project, keep
   const { fetchImpl } = fakeFetch([{ status: 200, body: [{ id: "DietrichGebert/ponytail", name: "ponytail", events }] }]);
   const byId = await loadAllProjectEntities({ fetchImpl });
   assert.deepEqual(byId.get("DietrichGebert/ponytail").events.map((e) => e.date), ["2026-10-02", "2026-10-03"]);
+});
+
+test("loadAllProjectEntities takes weight from the newest history entry, so the header matches the star chart", async () => {
+  const history = [{ date: "2026-12-25", stars: 6820 }, { date: "2026-12-24", stars: 6691 }];
+  const { fetchImpl } = fakeFetch([{ status: 200, body: [{ id: "a/b", weight: 974, history }] }]);
+  assert.equal((await loadAllProjectEntities({ fetchImpl })).get("a/b").weight, 6820);
+});
+
+test("withLatestStars keeps the stored weight when history is missing, empty or has no positive count", () => {
+  for (const history of [undefined, [], [{ date: "2026-12-25", stars: 0 }], [{ date: "2026-12-25" }]]) {
+    assert.equal(withLatestStars({ weight: 5, history }).weight, 5);
+  }
 });
 
 test("joinDomainProjects merges each membership entry's path onto its project entity", () => {

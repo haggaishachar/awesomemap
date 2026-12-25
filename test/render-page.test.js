@@ -16,6 +16,7 @@ import {
   renderRisingArchiveWeekPage,
   tagSlug,
   categorySlug,
+  isTagPageIndexed,
 } from "../scripts/render-page.mjs";
 import { buildEmbedSnippet } from "../app/shared/embed-snippet.js";
 
@@ -1896,4 +1897,67 @@ test("renderRisingArchiveWeekPage keeps the legacy single-list layout for a pre-
 test("renderProjectPage's badge panel opens itself when reached via the detail panel's #project-badge-panel link", () => {
   const html = renderProjectPage(PROJECT, { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og-default.png" });
   assert.match(html, /location\.hash === "#project-badge-panel"/);
+});
+
+const LISTED_DOMAIN = {
+  slug: "devops",
+  name: "DevOps",
+  projects: [
+    { id: "a/small", name: "Small", desc: "Small <b> tool", weight: 10, path: ["CI & CD"] },
+    { id: "a/big", name: "Big & Co", weight: 5000, path: ["CI & CD"] },
+    { id: "a/solo", weight: 70, path: ["Monitoring"] },
+    { id: "a/loose", name: "Loose", weight: 5, path: [] },
+  ],
+};
+
+test("renderDomainPage links every project's own page, grouped under linked category headings", () => {
+  const html = renderDomainPage(LISTED_DOMAIN, ROOT_TREE, { defaultOgImage: "/og.png", basePath: "/techmap" });
+  assert.match(html, /<h2[^>]*>All 4 DevOps projects<\/h2>/);
+  for (const { id } of LISTED_DOMAIN.projects) assert.ok(html.includes(`<li><a href="/techmap/projects/${id}/">`), id);
+  assert.match(html, /<h3[^>]*><a href="\/techmap\/devops\/CI%20%26%20CD\/">CI &amp; CD<\/a><\/h3>/);
+  assert.match(html, /<h3[^>]*>Other<\/h3>/);
+  assert.ok(html.indexOf("/projects/a/big/") < html.indexOf("/projects/a/small/"), "most stars first");
+  assert.match(html, />Big &amp; Co<\/a><span class="project-list-stars">★ 5,000</);
+});
+
+test("renderDomainPage's category page lists only that category's projects, with escaped descriptions", () => {
+  const html = renderDomainPage(LISTED_DOMAIN, ROOT_TREE, { defaultOgImage: "/og.png", initialIdPath: ["CI & CD"], category: { key: "CI & CD" } });
+  assert.match(html, /<h2[^>]*>All 2 CI &amp; CD projects<\/h2>/);
+  assert.match(html, /project-list-desc">Small &lt;b&gt; tool</);
+  assert.doesNotMatch(html, /\/projects\/a\/solo\//);
+});
+
+test("renderDomainPage omits the project list from embeds and empty domains", () => {
+  assert.doesNotMatch(renderDomainPage(LISTED_DOMAIN, ROOT_TREE, { defaultOgImage: "/og.png", embed: true }), /class="all-projects"/);
+  assert.doesNotMatch(renderDomainPage({ slug: "x", name: "X" }, ROOT_TREE, { defaultOgImage: "/og.png" }), /class="all-projects"/);
+});
+
+test("renderProjectPage links its similar projects, and omits the section when there are none", () => {
+  const options = { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og.png", basePath: "/techmap" };
+  const html = renderProjectPage(PROJECT, { ...options, similar: [{ id: "vllm-project/vllm", name: "vLLM", desc: "Fast & easy serving", weight: 60000 }] });
+  assert.match(html, /<h2[^>]*>Similar projects<\/h2>/);
+  assert.match(html, /<a href="\/techmap\/projects\/vllm-project\/vllm\/">vLLM<\/a>/);
+  assert.match(html, /Fast &amp; easy serving/);
+  assert.doesNotMatch(renderProjectPage(PROJECT, options), /Similar projects/);
+});
+
+test("renderProjectPage's title only promises what the page has", () => {
+  const options = { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og.png" };
+  const historySeries = [
+    { date: "2026-08-01", stars: 100 },
+    { date: "2026-08-08", stars: 200 },
+  ];
+  const full = renderProjectPage(PROJECT, { ...options, historySeries, similar: [{ id: "a/b" }] });
+  assert.match(full, /<title>llama\.cpp: GitHub star history &amp; similar projects — awesomemap<\/title>/);
+  assert.match(renderProjectPage(PROJECT, options), /<title>llama\.cpp: GitHub stars — awesomemap<\/title>/);
+});
+
+test("renderTagPage asks search engines to skip tags with fewer than 4 projects, and only those", () => {
+  const render = (count) =>
+    renderTagPage("rust", Array.from({ length: count }, (_, i) => ({ id: `a/${i}`, name: `P${i}`, weight: 1 })), { hasEnoughHistory: false, oldestDate: null }, { defaultOgImage: "/og.png" });
+  assert.match(render(3), /<meta name="robots" content="noindex, follow" \/>/);
+  assert.doesNotMatch(render(4), /name="robots"/);
+  assert.doesNotMatch(render(4), /\{\{ROBOTS\}\}/);
+  assert.equal(isTagPageIndexed(3), false);
+  assert.equal(isTagPageIndexed(4), true);
 });

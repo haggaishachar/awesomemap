@@ -2,7 +2,7 @@
  * Builds a sitemap.xml document listing the landing page, the rising
  * leaderboard page, one entry per domain page, and any additional paths
  * the caller passes via `extraPaths` (e.g. the `/tags/` index and every
- * per-tag page — `generate.mjs` builds that list from the same tag slugs
+ * per-tag page big enough to be indexed — `generate.mjs` builds that list from the same tag slugs
  * it uses to write those pages to disk, so the sitemap and the actual
  * build output can't drift apart). `slugs` is the list of domain slugs
  * (e.g. `["data-science", "security"]`); `siteUrl`/`basePath` combine the

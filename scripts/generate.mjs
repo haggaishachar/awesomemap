@@ -453,30 +453,8 @@ for (const domain of parsedDomains) {
   });
 }
 
-writeFileSync(
-  `${DIST_DIR}/index.html`,
-  renderLandingPage(domains, {
-    defaultOgImage: DEFAULT_OG_IMAGE,
-    siteUrl: SITE_URL,
-    basePath: BASE_PATH,
-    signals: thisWeeksSignals,
-    signalsByDomain: thisWeeksSignalsByDomain,
-    momentumWindowDays: MOMENTUM_WINDOW_DAYS,
-    currentIsoWeek: currentIsoWeek(),
-  })
-);
-
-mkdirSync(`${DIST_DIR}/rising`, { recursive: true });
-writeFileSync(
-  `${DIST_DIR}/rising/index.html`,
-  renderRisingPage(domains, leaderboardsByTier, {
-    defaultOgImage: DEFAULT_OG_IMAGE,
-    siteUrl: SITE_URL,
-    basePath: BASE_PATH,
-  })
-);
-
-// Weekly rising archive + RSS feed (issue #99): read every ISO week
+// Loaded before the landing page, which links to the newest archived
+// week. Weekly rising archive + RSS feed (issue #99): read every ISO week
 // awesomemap-data has persisted (scripts/leaderboard-snapshot.mjs there,
 // see that repo's `leaderboard_snapshots` table) and render a browsable
 // archive page per week plus a single global feed. Degrades to an empty
@@ -491,6 +469,33 @@ try {
   console.warn(`Skipping the rising archive/RSS feed: /leaderboard-snapshots isn't available yet (${err.message})`);
 }
 const weeklySnapshots = await Promise.all(weeklySnapshotWeeks.map((w) => loadLeaderboardSnapshot(w.isoWeek)));
+// The homepage's "latest weekly recap" link points at the newest archived week.
+const latestArchivedWeek = [...weeklySnapshotWeeks].map((w) => w.isoWeek).sort().at(-1) ?? null;
+
+writeFileSync(
+  `${DIST_DIR}/index.html`,
+  renderLandingPage(domains, {
+    defaultOgImage: DEFAULT_OG_IMAGE,
+    siteUrl: SITE_URL,
+    basePath: BASE_PATH,
+    signals: thisWeeksSignals,
+    signalsByDomain: thisWeeksSignalsByDomain,
+    momentumWindowDays: MOMENTUM_WINDOW_DAYS,
+    currentIsoWeek: currentIsoWeek(),
+    latestArchivedWeek,
+  })
+);
+
+mkdirSync(`${DIST_DIR}/rising`, { recursive: true });
+writeFileSync(
+  `${DIST_DIR}/rising/index.html`,
+  renderRisingPage(domains, leaderboardsByTier, {
+    defaultOgImage: DEFAULT_OG_IMAGE,
+    siteUrl: SITE_URL,
+    basePath: BASE_PATH,
+  })
+);
+
 
 mkdirSync(`${DIST_DIR}/rising/archive`, { recursive: true });
 writeFileSync(

@@ -2398,3 +2398,27 @@ a.momentum-row-name:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* Archived week pages: the week's written headline picks, above the tables. */
+.week-highlights-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+
+.week-highlight-label {
+  font-weight: 600;
+}
+
+.week-highlight a {
+  color: var(--color-accent);
+}
+
+/* The ISO week code beside each archive row's date range. */
+.archive-row-code {
+  margin-left: 0.5rem;
+  color: var(--color-text-muted);
+  font-size: 0.85em;
+}

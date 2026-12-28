@@ -3,6 +3,7 @@ import { RISING_WINDOWS_DAYS, SCORE_SMOOTHING_CONSTANT } from "./velocity.mjs";
 import { rankGroups } from "./group-growth.mjs";
 import { SMALL_PROJECT_STAR_THRESHOLD, MIN_MEANINGFUL_STAR_DELTA } from "./this-weeks-signals.mjs";
 import { TIERS, DEFAULT_TIER, SPIKING_TAB } from "./tiers.mjs";
+import { isoWeekBounds } from "./iso-week.mjs";
 import { buildWebsiteJsonLd, buildItemListJsonLd, buildSoftwareSourceCodeJsonLd } from "./seo.mjs";
 import {
   githubRepoUrl,
@@ -812,6 +813,7 @@ export function renderLandingPage(
     signalsByDomain = {},
     momentumWindowDays = RISING_WINDOWS_DAYS[0],
     currentIsoWeek = null,
+    latestArchivedWeek = null,
   }
 ) {
   const rankedDomains = rankGroups(
@@ -841,7 +843,7 @@ export function renderLandingPage(
         </a>`;
     })
     .join("");
-  const signalsSection = renderThisWeeksSignals(signals, { basePath, domains, signalsByDomain, currentIsoWeek });
+  const signalsSection = renderThisWeeksSignals(signals, { basePath, domains, signalsByDomain, currentIsoWeek, latestArchivedWeek });
   const websiteJsonLd = renderJsonLd(
     buildWebsiteJsonLd({
       name: "awesomemap",
@@ -1150,7 +1152,7 @@ function renderSignalCards({ mover, spiking, watch, breakout, buzz, losingMoment
  * whole section is omitted when neither the global scope nor any domain has
  * a qualifying signal yet, rather than rendering an empty shell.
  */
-function renderThisWeeksSignals(signals = {}, { basePath, domains = [], signalsByDomain = {}, currentIsoWeek = null }) {
+function renderThisWeeksSignals(signals = {}, { basePath, domains = [], signalsByDomain = {}, currentIsoWeek = null, latestArchivedWeek = null }) {
   const hasSignal = (s) => Boolean(s?.mover || s?.spiking || s?.watch || s?.breakout || s?.buzz || s?.losingMomentum);
   if (!hasSignal(signals) && !domains.some((domain) => hasSignal(signalsByDomain[domain.slug]))) return "";
 
@@ -1210,6 +1212,11 @@ function renderThisWeeksSignals(signals = {}, { basePath, domains = [], signalsB
       ${scopes}
       <p class="this-weeks-signals-links">
         <a class="this-weeks-signals-link" href="${basePath}/rising/">See full leaderboard →</a>
+        ${
+          latestArchivedWeek
+            ? `<a class="this-weeks-signals-link" href="${basePath}/rising/archive/${escapeHtml(latestArchivedWeek)}/">Latest weekly recap (${escapeHtml(formatIsoWeekRange(latestArchivedWeek))}) →</a>`
+            : ""
+        }
         <a class="this-weeks-signals-link" href="${basePath}/rising/archive/">Browse previous weeks →</a>
       </p>
     </section>
@@ -1370,6 +1377,93 @@ export function renderRisingPage(domains, leaderboardsByTier, { defaultOgImage, 
   });
 }
 
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * An ISO week as the dates people read, Monday to Sunday: "Dec 21–27,
+ * 2026", "Nov 30 – Dec 6, 2026", or "Dec 29, 2025 – Jan 4, 2026" across a
+ * year end. Archived weeks used to be titled by their ISO code alone
+ * ("2026-W51"), which nobody searches for or recognizes in a shared link.
+ */
+export function formatIsoWeekRange(isoWeek) {
+  const { start, end } = isoWeekBounds(isoWeek);
+  const [sm, sd, sy] = [MONTHS_SHORT[start.getUTCMonth()], start.getUTCDate(), start.getUTCFullYear()];
+  const [em, ed, ey] = [MONTHS_SHORT[end.getUTCMonth()], end.getUTCDate(), end.getUTCFullYear()];
+  if (sy !== ey) return `${sm} ${sd}, ${sy} – ${em} ${ed}, ${ey}`;
+  if (sm !== em) return `${sm} ${sd} – ${em} ${ed}, ${ey}`;
+  return `${sm} ${sd}–${ed}, ${ey}`;
+}
+
+/** An archived week page's `<title>`/og:title, phrased the way people search for a week's trending projects. */
+export function archiveWeekTitle(isoWeek) {
+  return `Fastest-growing open-source projects, ${formatIsoWeekRange(isoWeek)} — awesomemap`;
+}
+
+// The archived week's headline picks, in the order they read: the top row of
+// each size tier, then the week's biggest spike. A pre-tier snapshot (no
+// `breakout:global` scope) falls back to its overall top three.
+const WEEK_HIGHLIGHT_PICKS = [
+  { scope: "breakout:global", label: "Top breakout (under 10k stars)" },
+  { scope: "climbing:global", label: "Top climber (10k–50k stars)" },
+  { scope: "giants:global", label: "Top giant (50k+ stars)" },
+  { scope: "spiking:global", label: "Biggest spike" },
+];
+
+/**
+ * The week's headline picks from a frozen snapshot, as `{ label, entry }`
+ * pairs — one sentence each on the archived week's page, so the page
+ * carries written, week-specific text and not only ranked tables. Skips a
+ * pick whose scope had no rows, and never lists one project twice.
+ */
+export function pickWeekHighlights(snapshot) {
+  const scopes = snapshot?.scopes ?? {};
+  const seen = new Set();
+  const take = (label, entry) => {
+    if (!entry || seen.has(entry.id ?? entry.name)) return null;
+    seen.add(entry.id ?? entry.name);
+    return { label, entry };
+  };
+  if (Array.isArray(scopes["breakout:global"])) {
+    return WEEK_HIGHLIGHT_PICKS.map(({ scope, label }) => take(label, (scopes[scope] ?? [])[0])).filter(Boolean);
+  }
+  return (scopes.global ?? []).slice(0, 3).map((entry, i) => take(`#${i + 1} overall`, entry)).filter(Boolean);
+}
+
+/** One highlight as a sentence: "libSQL gained 420 stars (+2.9%)." */
+function weekHighlightSentence(entry) {
+  const gain = entry.starDelta >= 0 ? `gained ${formatStars(entry.starDelta)} stars` : `lost ${formatStars(-entry.starDelta)} stars`;
+  const pct = typeof entry.percentDelta === "number" ? ` (${entry.percentDelta >= 0 ? "+" : ""}${entry.percentDelta.toFixed(1)}%)` : "";
+  return `${gain}${pct}`;
+}
+
+/** The "week in short" list for an archived week's page, or nothing when the snapshot has no rows. */
+function renderWeekHighlights(highlights, basePath) {
+  if (highlights.length === 0) return "";
+  const items = highlights
+    .map(({ label, entry }) => {
+      const href = entry.id ? `${basePath}/projects/${entry.id}/` : (entry.link ?? "#");
+      const domain = entry.domainShort ?? entry.domain;
+      return `<li class="week-highlight"><span class="week-highlight-label">${escapeHtml(label)}:</span> <a href="${escapeHtml(href)}">${escapeHtml(entry.name)}</a>${domain ? ` (${escapeHtml(domain)})` : ""} ${escapeHtml(weekHighlightSentence(entry))}.</li>`;
+    })
+    .join("");
+  return `
+    <section class="rising-section week-highlights">
+      <h2 class="rising-section-heading">The week in short</h2>
+      <ul class="week-highlights-list">${items}</ul>
+    </section>`;
+}
+
+/** An archived week page's meta description, naming the week's headline projects. */
+export function archiveWeekDescription(isoWeek, highlights) {
+  const range = formatIsoWeekRange(isoWeek);
+  if (highlights.length === 0) return `The fastest-growing open-source projects of ${range}, ranked by 7-day GitHub star growth.`;
+  const [first, ...rest] = highlights.map(({ entry }) => entry);
+  const lead = `${first.name} (${first.starDelta >= 0 ? "+" : ""}${formatStars(first.starDelta)} stars)`;
+  const parts = [lead, ...rest.map((entry) => entry.name)];
+  const names = parts.length === 1 ? lead : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return `The fastest-growing open-source projects of ${range}: ${names}. Ranked by 7-day GitHub star growth.`;
+}
+
 /**
  * Renders `/rising/archive/`: a newest-first list of every archived ISO
  * week, each linking to its own `/rising/archive/<iso-week>/` page — the
@@ -1383,7 +1477,8 @@ export function renderRisingArchivePage(weeklySnapshots, { defaultOgImage, siteU
     .map(
       (snapshot) => `
         <li class="archive-row">
-          <a class="archive-row-week" href="${basePath}/rising/archive/${escapeHtml(snapshot.isoWeek)}/">${escapeHtml(snapshot.isoWeek)}</a>
+          <a class="archive-row-week" href="${basePath}/rising/archive/${escapeHtml(snapshot.isoWeek)}/">${escapeHtml(formatIsoWeekRange(snapshot.isoWeek))}</a>
+          <span class="archive-row-code">${escapeHtml(snapshot.isoWeek)}</span>
         </li>`
     )
     .join("");
@@ -1455,14 +1550,19 @@ export function renderRisingArchiveWeekPage(snapshot, domains, { defaultOgImage,
     })
     .join("");
   const ogUrl = `${siteUrl}${basePath}/rising/archive/${isoWeek}/`;
+  const range = formatIsoWeekRange(isoWeek);
+  const highlights = pickWeekHighlights(snapshot);
+  const itemListJsonLd = renderJsonLd(buildItemListJsonLd(`Fastest-growing open-source projects, ${range}`, scopes.global ?? [], { url: ogUrl }));
   const body = `
     ${renderSiteHeader(basePath)}
+    ${itemListJsonLd}
     <header class="rising-hero">
-      <h1>Rising: ${escapeHtml(isoWeek)}</h1>
-      <p class="rising-hero-tagline">Star-growth leaders for the week of ${escapeHtml(isoWeek)}, frozen at week's close.</p>
+      <h1>Fastest-growing open-source projects, ${escapeHtml(range)}</h1>
+      <p class="rising-hero-tagline">Star-growth leaders for ${escapeHtml(range)} (ISO week ${escapeHtml(isoWeek)}), frozen at the week's close.</p>
       <p class="rising-updated">Snapshotted ${escapeHtml(new Date(generatedAt).toISOString().slice(0, 10))}</p>
       <p class="rising-archive-links"><a href="${basePath}/rising/archive/">← All weeks</a></p>
     </header>
+    ${renderWeekHighlights(highlights, basePath)}
     ${isTiered ? renderTierBar() : ""}
     <div class="rising-page">
       ${globalSection}
@@ -1472,9 +1572,9 @@ export function renderRisingArchiveWeekPage(snapshot, domains, { defaultOgImage,
     ${renderSiteFooter(basePath)}
   `;
   return renderShell({
-    title: `Rising: ${isoWeek} — awesomemap`,
-    ogTitle: `Rising: ${isoWeek} — awesomemap`,
-    ogDescription: `Star-growth leaders across every awesomemap domain for the week of ${isoWeek}.`,
+    title: archiveWeekTitle(isoWeek),
+    ogTitle: archiveWeekTitle(isoWeek),
+    ogDescription: archiveWeekDescription(isoWeek, highlights),
     ogImage: defaultOgImage,
     ogUrl,
     base: basePath,

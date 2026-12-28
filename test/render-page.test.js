@@ -20,6 +20,10 @@ import {
   LANDING_TITLE,
   categoryPageDescription,
   projectPageDescription,
+  formatIsoWeekRange,
+  archiveWeekTitle,
+  archiveWeekDescription,
+  pickWeekHighlights,
 } from "../scripts/render-page.mjs";
 import { buildEmbedSnippet } from "../app/shared/embed-snippet.js";
 
@@ -1817,7 +1821,7 @@ test("renderRisingArchiveWeekPage renders the frozen snapshot's global and per-d
   };
   const domains = [{ slug: "data-science", name: "Data Science", shortName: "Data Science" }];
   const html = renderRisingArchiveWeekPage(snapshot, domains, { defaultOgImage: "/og-default.png", basePath: "" });
-  assert.match(html, /<h1>Rising: 2026-W35<\/h1>/);
+  assert.match(html, /<h1>Fastest-growing open-source projects, Aug 24–30, 2026<\/h1>/);
   assert.match(html, /<a class="rising-row-name" href="\/projects\/a\/a\/">Project A<\/a>/);
   assert.match(html, /Hottest in Data Science/);
 });
@@ -2026,4 +2030,93 @@ test("projectPageDescription leads with the page's own numbers, then the repo de
 test("a project page's meta description is no longer a copy of the GitHub description", () => {
   const html = renderProjectPage(PROJECT, { domain: PROJECT_DOMAIN, signal: NO_SIGNAL, defaultOgImage: "/og.png" });
   assert.match(html, /<meta name="description" content="llama\.cpp has 125,701 GitHub stars \(\+500 in 7 days\)\. Inference of LLaMA/);
+});
+
+test("formatIsoWeekRange names an ISO week by its Monday-to-Sunday dates", () => {
+  assert.equal(formatIsoWeekRange("2026-W52"), "Dec 21–27, 2026");
+  assert.equal(formatIsoWeekRange("2026-W49"), "Nov 30 – Dec 6, 2026");
+  assert.equal(formatIsoWeekRange("2026-W01"), "Dec 29, 2025 – Jan 4, 2026");
+});
+
+test("archiveWeekTitle phrases an archived week the way people search for it", () => {
+  assert.equal(archiveWeekTitle("2026-W51"), "Fastest-growing open-source projects, Dec 14–20, 2026 — awesomemap");
+});
+
+const tieredRow = (id, extra = {}) => ({ rank: 1, id, name: id.split("/")[1], domain: "AI", domainShort: "AI", starDelta: 400, percentDelta: 12.34, rankDelta: 0, ...extra });
+
+test("pickWeekHighlights takes each tier's top row, then the biggest spike, skipping empty tiers and repeats", () => {
+  const snapshot = {
+    isoWeek: "2026-W51",
+    scopes: {
+      "breakout:global": [tieredRow("a/alpha")],
+      "climbing:global": [],
+      "giants:global": [tieredRow("g/giant", { starDelta: 5000 })],
+      "spiking:global": [tieredRow("a/alpha")],
+    },
+  };
+  assert.deepEqual(
+    pickWeekHighlights(snapshot).map(({ label, entry }) => [label, entry.id]),
+    [
+      ["Top breakout (under 10k stars)", "a/alpha"],
+      ["Top giant (50k+ stars)", "g/giant"],
+    ]
+  );
+});
+
+test("pickWeekHighlights falls back to the overall top three for a pre-tier snapshot", () => {
+  const snapshot = { isoWeek: "2026-W35", scopes: { global: [tieredRow("a/1"), tieredRow("a/2"), tieredRow("a/3"), tieredRow("a/4")] } };
+  assert.deepEqual(pickWeekHighlights(snapshot).map(({ label }) => label), ["#1 overall", "#2 overall", "#3 overall"]);
+  assert.deepEqual(pickWeekHighlights({ isoWeek: "2026-W35", scopes: {} }), []);
+});
+
+test("archiveWeekDescription names the week's headline projects and its date range", () => {
+  const highlights = [
+    { label: "x", entry: tieredRow("a/alpha", { starDelta: 1200 }) },
+    { label: "y", entry: tieredRow("b/beta") },
+    { label: "z", entry: tieredRow("c/gamma") },
+  ];
+  assert.equal(
+    archiveWeekDescription("2026-W51", highlights),
+    "The fastest-growing open-source projects of Dec 14–20, 2026: alpha (+1,200 stars), beta and gamma. Ranked by 7-day GitHub star growth."
+  );
+  assert.equal(
+    archiveWeekDescription("2026-W51", highlights.slice(0, 2)),
+    "The fastest-growing open-source projects of Dec 14–20, 2026: alpha (+1,200 stars) and beta. Ranked by 7-day GitHub star growth."
+  );
+  assert.equal(
+    archiveWeekDescription("2026-W51", []),
+    "The fastest-growing open-source projects of Dec 14–20, 2026, ranked by 7-day GitHub star growth."
+  );
+});
+
+test("renderRisingArchiveWeekPage writes one sentence per headline pick, with a date-range title and an ItemList", () => {
+  const snapshot = {
+    isoWeek: "2026-W51",
+    generatedAt: "2026-12-21T13:49:14.314Z",
+    scopes: {
+      global: [tieredRow("a/alpha", { link: "https://github.com/a/alpha" })],
+      "breakout:global": [tieredRow("a/alpha")],
+      "climbing:global": [],
+      "giants:global": [],
+      "spiking:global": [],
+    },
+  };
+  const html = renderRisingArchiveWeekPage(snapshot, [], { defaultOgImage: "/og.png", siteUrl: "https://awesomemap.dev", basePath: "" });
+  assert.match(html, /<title>Fastest-growing open-source projects, Dec 14–20, 2026 — awesomemap<\/title>/);
+  assert.match(html, /<h2 class="rising-section-heading">The week in short<\/h2>/);
+  assert.match(html, /<span class="week-highlight-label">Top breakout \(under 10k stars\):<\/span> <a href="\/projects\/a\/alpha\/">alpha<\/a> \(AI\) gained 400 stars \(\+12\.3%\)\./);
+  assert.match(html, /"@type":"ItemList","name":"Fastest-growing open-source projects, Dec 14–20, 2026"/);
+  assert.ok(html.indexOf("The week in short") < html.indexOf("Hottest overall"), "the written summary comes before the tables");
+});
+
+test("renderRisingArchivePage shows each week's date range beside its ISO code", () => {
+  const html = renderRisingArchivePage([{ isoWeek: "2026-W51", generatedAt: "2026-12-21T13:49:14.314Z" }], { defaultOgImage: "/og.png", basePath: "" });
+  assert.match(html, /<a class="archive-row-week" href="\/rising\/archive\/2026-W51\/">Dec 14–20, 2026<\/a>\s*<span class="archive-row-code">2026-W51<\/span>/);
+});
+
+test("the landing page links to the newest archived week's recap, and only when there is one", () => {
+  const signals = { mover: { id: "a/a", name: "A", domainShort: "AI", starDelta: 400, percentDelta: 40 }, spiking: null, watch: null };
+  const html = renderLandingPage([], { defaultOgImage: "/og.png", signals, latestArchivedWeek: "2026-W51" });
+  assert.match(html, /<a class="this-weeks-signals-link" href="\/rising\/archive\/2026-W51\/">Latest weekly recap \(Dec 14–20, 2026\) →<\/a>/);
+  assert.doesNotMatch(renderLandingPage([], { defaultOgImage: "/og.png", signals }), /Latest weekly recap/);
 });
